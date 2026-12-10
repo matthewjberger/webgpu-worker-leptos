@@ -5,10 +5,10 @@ edition = "2024"
 
 [dependencies]
 protocol = { path = "../protocol" }
-wgpu = { version = "29", default-features = false, features = ["webgpu", "wgsl"] }
+wgpu = { version = "30", default-features = false, features = ["webgpu", "wgsl"] }
 bytemuck = { version = "1", features = ["derive"] }
-nalgebra-glm = { version = "0.20", features = ["convert-bytemuck"] }
+nalgebra-glm = { version = "0.21", features = ["convert-bytemuck"] }
 web-time = "1"
-wasm-bindgen = "=0.2.115"
+wasm-bindgen = "=0.2.130"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = ["OffscreenCanvas"] }

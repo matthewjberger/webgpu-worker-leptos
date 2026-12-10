@@ -179,7 +179,7 @@ impl WgpuApp {
         }
 
         self.gpu.queue.submit(std::iter::once(encoder.finish()));
-        surface_texture.present();
+        self.gpu.queue.present(surface_texture);
     }
 }
 
@@ -234,6 +234,7 @@ impl Gpu {
                 power_preference: wgpu::PowerPreference::default(),
                 compatible_surface: Some(&surface),
                 force_fallback_adapter: false,
+                apply_limit_buckets: false,
             })
             .await
             .expect("failed to request adapter");
@@ -269,6 +270,7 @@ impl Gpu {
             alpha_mode: surface_capabilities.alpha_modes[0],
             view_formats: vec![],
             desired_maximum_frame_latency: 2,
+            color_space: wgpu::SurfaceColorSpace::Auto,
         };
         surface.configure(&device, &surface_config);
 
@@ -419,7 +421,7 @@ fn create_pipeline(
         vertex: wgpu::VertexState {
             module: &shader_module,
             entry_point: Some("vertex_main"),
-            buffers: &[Vertex::layout()],
+            buffers: &[Some(Vertex::layout())],
             compilation_options: Default::default(),
         },
         primitive: wgpu::PrimitiveState {
