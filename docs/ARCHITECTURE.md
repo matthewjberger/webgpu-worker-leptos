@@ -31,7 +31,7 @@ A Cargo workspace (`Cargo.toml`) with three member crates plus the root crate:
 | Crate | Path | Runs on | Role |
 |---|---|---|---|
 | `protocol` | `protocol/` | both | The shared message and data types. The wire-format contract. |
-| `renderer` | `renderer/` | worker | Pure `wgpu`. No JS bindings, no windowing. Owns `WgpuApp`. |
+| `renderer` | `renderer/` | worker | Plain `wgpu`. No JS exports, no windowing. Owns `WgpuApp`. |
 | `worker` | `worker/` | worker | The wasm module inside the web worker. Owns the render loop and the message handler. |
 | root (`webgpu-worker-leptos`) | `src/` | main thread | The Leptos UI: control panel, event forwarding, stats display. |
 
@@ -46,9 +46,10 @@ They are two distinct wasm modules with two separate build steps. That is why
 the `justfile` builds the worker explicitly before invoking Trunk — Trunk only
 knows about the page.
 
-`renderer` deliberately has no JavaScript dependency. It pulls in `wgpu`,
-`bytemuck`, `nalgebra-glm`, and `web-time`, and could be linked into a native
-binary unchanged. All the JS-facing glue lives in `worker` and the root crate.
+`renderer` exports nothing to JavaScript and has no message code. It pulls in
+`wgpu`, `bytemuck`, `glam`, and `web-time`, plus `web-sys` for the
+`OffscreenCanvas` type and `js-sys` to read the worker scope name. All the
+message glue lives in `worker` and the root crate.
 
 ## The thread split
 
@@ -211,16 +212,17 @@ compiled from inline WGSL. The uniform (`UniformBuffer`) carries `mvp`, `model`,
 
 **Per-frame update** (`Scene::update`) builds:
 
-- a left-handed perspective projection with `perspective_lh_zo` — the `_zo`
-  suffix is the 0..1 depth range WebGPU expects, not OpenGL's -1..1,
-- a `look_at_lh` view from the orbit camera,
+- a left-handed perspective projection with
+  `glam::camera::lh::proj::directx::perspective`. The `directx` module is the
+  DirectX and WebGPU convention: Y up and a 0..1 depth range, not OpenGL's -1..1,
+- a `glam::camera::lh::view::look_at_mat4` view from the orbit camera,
 - a model matrix spinning on two axes,
 
 uploads them via `queue.write_buffer`, and advances the fps window.
 
 **Render** (`WgpuApp::render`) is a single pass: clear to dark gray, depth
 attachment (`Depth32Float`, `Less` compare), draw the indexed cube, submit,
-present. A lost or outdated surface triggers a reconfigure and a skipped frame.
+then `queue.present`. A lost or outdated surface triggers a reconfigure and a skipped frame.
 
 **The WGSL shader** (`SHADER_SOURCE`) does Lambert diffuse shading
 against a fixed light direction, with a `0.25 + 0.75 * diffuse` floor so faces
@@ -254,8 +256,8 @@ Clicking the cube to mark a spot is a CPU ray cast in Rust — no GPU readback.
    less than 4 px is treated as a click. The click position is converted to
    normalized device coordinates (-1..1, Y flipped) and sent as `Pick { x, y }`.
 2. **Worker** (`Scene::pick` in `renderer/src/lib.rs`): unproject the NDC point
-   through `inverse(view_proj)` to get near/far world points, transform the ray
-   into the cube's local space via `inverse(model)`, then run a slab ray/AABB
+   through `view_projection.inverse()` to get near/far world points, transform the ray
+   into the cube's local space via `model.inverse()`, then run a slab ray/AABB
    intersection (`ray_cube_hit`) against the half-extent cube. It returns the hit
    point and which face was hit (`+X`, `-Y`, …).
 3. The hit point is written into `hit_point` so the shader draws the marker, and
@@ -276,9 +278,10 @@ Clicking the cube to mark a spot is a CPU ray cast in Rust — no GPU readback.
 
 The await is implemented in `Bridge::request_stats` (`src/bridge.rs`). Since the
 protocol is one-way by default, it manually reconstructs a request/response: it
-creates a JS `Promise`, stashes the `resolve` function in a shared
-`pending_stats` slot, sends `StatsRequest`, and the page's `worker.onmessage`
-handler calls that stored `resolve` when the matching `StatsReply` arrives. This
+takes a new request `id`, creates a JS `Promise`, stores the `resolve` function
+in the shared `pending_stats` map under that `id`, and sends `StatsRequest`.
+The page's `worker.onmessage` handler removes the entry with the `id` of the
+`StatsReply` and calls its `resolve`. This
 is exactly the round-trip Comlink would have given for free.
 
 ## End-to-end data flow
@@ -324,7 +327,9 @@ renders. Blocking the former does nothing to the latter.
 1. `worker` — compile the worker crate to `wasm32-unknown-unknown`, run
    `wasm-bindgen --target web` to emit `runtime/engine.js` and
    `engine_bg.wasm`, then `wasm-opt -Oz` to shrink it.
-2. `tailwind` — generate `public/styles.css` from `public/input.css`.
+2. `tailwind` — generate `public/styles.css` from `public/input.css` with
+   Tailwind CSS 4. The `@source` lines in `public/input.css` name the files to
+   scan. There is no `tailwind.config.js`.
 3. `trunk serve` — build the main-thread Leptos app, copy `runtime/` into
    `dist/`, and serve at `http://127.0.0.1:8080`.
 
@@ -340,8 +345,9 @@ Requires a browser with WebGPU and `OffscreenCanvas`-in-workers support
 - **Shared `protocol` crate** — the page and worker physically cannot disagree
   on the wire format, because the types are defined once and both depend on
   them. This replaces Comlink's typed proxy with a compile-time guarantee.
-- **`renderer` has no JS dependency** — keeping the wgpu code free of
-  `wasm-bindgen`/`web-sys` (apart from the one `OffscreenCanvas` type) makes it a
+- **`renderer` has no JS glue** — keeping the wgpu code free of
+  `wasm-bindgen` exports and message code (it touches JavaScript only for the
+  `OffscreenCanvas` type and the scope name in `WgpuApp::context`) makes it a
   normal Rust library that happens to be driven by the worker. The JS glue is
   isolated in `worker` and `src/`.
 - **Surface from `OffscreenCanvas` directly** — no `winit`, no
@@ -350,5 +356,3 @@ Requires a browser with WebGPU and `OffscreenCanvas`-in-workers support
 - **Explicit request/response for exactly one round-trip** — only the stats poll
   needs an answer, so only it pays the correlation-id cost. Everything else is a
   cheap one-way stream.
-</content>
-</invoke>

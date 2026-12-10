@@ -55,10 +55,10 @@ pub fn App() -> impl IntoView {
         }
 
         let window = web_sys::window().unwrap();
-        let dpr = window.device_pixel_ratio() as f32;
-        let rect = canvas.get_bounding_client_rect();
-        let width = rect.width() as f32 * dpr;
-        let height = rect.height() as f32 * dpr;
+        let pixel_ratio = window.device_pixel_ratio() as f32;
+        let bounds = canvas.get_bounding_client_rect();
+        let width = bounds.width() as f32 * pixel_ratio;
+        let height = bounds.height() as f32 * pixel_ratio;
         canvas.set_width(width as u32);
         canvas.set_height(height as u32);
 
@@ -71,7 +71,7 @@ pub fn App() -> impl IntoView {
         let worker = Worker::new_with_options("runtime/worker.js", &options)
             .expect("failed to spawn worker");
 
-        let pending_stats: crate::bridge::StatsResolver = Rc::new(RefCell::new(None));
+        let pending_stats = crate::bridge::StatsResolvers::default();
 
         let message_pending = pending_stats.clone();
         let onmessage = Closure::<dyn FnMut(MessageEvent)>::new(move |event: MessageEvent| {
@@ -90,8 +90,8 @@ pub fn App() -> impl IntoView {
                     fps.set(stats.fps);
                     frames.set(stats.frames);
                 }
-                WorkerMessage::StatsReply { id: _, stats } => {
-                    if let Some(resolve) = message_pending.borrow_mut().take()
+                WorkerMessage::StatsReply { id, stats } => {
+                    if let Some(resolve) = message_pending.borrow_mut().remove(&id)
                         && let Ok(value) = serde_wasm_bindgen::to_value(&stats)
                     {
                         let _ = resolve.call1(&JsValue::NULL, &value);
@@ -150,11 +150,11 @@ pub fn App() -> impl IntoView {
         let resize_window = window.clone();
         let resize_canvas = canvas.clone();
         let on_resize = Closure::<dyn FnMut()>::new(move || {
-            let dpr = resize_window.device_pixel_ratio() as f32;
-            let rect = resize_canvas.get_bounding_client_rect();
+            let pixel_ratio = resize_window.device_pixel_ratio() as f32;
+            let bounds = resize_canvas.get_bounding_client_rect();
             resize_bridge.send(&ClientMessage::Resize {
-                width: rect.width() as f32 * dpr,
-                height: rect.height() as f32 * dpr,
+                width: bounds.width() as f32 * pixel_ratio,
+                height: bounds.height() as f32 * pixel_ratio,
             });
         });
         let observer = ResizeObserver::new(on_resize.as_ref().unchecked_ref())
@@ -217,13 +217,15 @@ pub fn App() -> impl IntoView {
         if let Some(canvas) = canvas_ref.get() {
             let _ = canvas.release_pointer_capture(event.pointer_id());
             if was_click {
-                let rect = canvas.get_bounding_client_rect();
-                let ndc_x = ((event.client_x() as f64 - rect.left()) / rect.width()) * 2.0 - 1.0;
-                let ndc_y = -(((event.client_y() as f64 - rect.top()) / rect.height()) * 2.0 - 1.0);
+                let bounds = canvas.get_bounding_client_rect();
+                let normalized_x =
+                    ((event.client_x() as f64 - bounds.left()) / bounds.width()) * 2.0 - 1.0;
+                let normalized_y =
+                    -(((event.client_y() as f64 - bounds.top()) / bounds.height()) * 2.0 - 1.0);
                 if let Some(bridge) = up_slot.borrow().as_ref() {
                     bridge.send(&ClientMessage::Pick {
-                        x: ndc_x as f32,
-                        y: ndc_y as f32,
+                        x: normalized_x as f32,
+                        y: normalized_y as f32,
                     });
                 }
             }

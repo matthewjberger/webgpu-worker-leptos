@@ -9,9 +9,20 @@ A from-scratch [wgpu](https://wgpu.rs) app that runs in a web worker via WebAsse
 ## Workspace
 
 - `protocol` holds the message and data types both sides share, so the page and worker can never disagree on the wire format.
-- `renderer` is the plain wgpu renderer: instance, surface, adapter, device, a depth texture, one uniform buffer, and a pipeline from inline WGSL that does Lambert shading. It is a normal Rust library with no JavaScript bindings.
+- `renderer` is the plain wgpu renderer: instance, surface, adapter, device, a depth texture, one uniform buffer, and a pipeline from inline WGSL that does Lambert shading. It is a normal Rust library that exports nothing to JavaScript. Math is [glam](https://github.com/bitshifter/glam-rs).
 - `worker` is the wasm module that runs inside the web worker. It owns the `WgpuApp`, sets `onmessage` on the worker scope, drives the render loop, and posts state back.
 - The root crate is the Leptos app. It renders the control panel, transfers the canvas with `transferControlToOffscreen`, spawns the worker as an ES module, and forwards pointer, wheel, and control events.
+
+## Versions
+
+- wgpu 30
+- Leptos 0.8 (client-side rendering)
+- glam 0.34
+- wasm-bindgen 0.2.130 (the crate and the CLI must match exactly)
+- Tailwind CSS 4
+- trunk 0.22, binaryen `version_134.a`, Rust 1.100.1, Node 26
+
+The tool versions are pinned in [`mise.toml`](mise.toml).
 
 ## How it works
 

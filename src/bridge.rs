@@ -1,4 +1,5 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use protocol::{ClientMessage, Stats};
@@ -6,19 +7,21 @@ use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::JsFuture;
 use web_sys::{OffscreenCanvas, Worker};
 
-pub type StatsResolver = Rc<RefCell<Option<js_sys::Function>>>;
+pub type StatsResolvers = Rc<RefCell<HashMap<u32, js_sys::Function>>>;
 
 #[derive(Clone)]
 pub struct Bridge {
     worker: Worker,
-    pending_stats: StatsResolver,
+    pending_stats: StatsResolvers,
+    next_stats_id: Rc<Cell<u32>>,
 }
 
 impl Bridge {
-    pub fn new(worker: Worker, pending_stats: StatsResolver) -> Self {
+    pub fn new(worker: Worker, pending_stats: StatsResolvers) -> Self {
         Self {
             worker,
             pending_stats,
+            next_stats_id: Rc::new(Cell::new(0)),
         }
     }
 
@@ -40,11 +43,13 @@ impl Bridge {
     }
 
     pub async fn request_stats(&self) -> Stats {
+        let id = self.next_stats_id.get();
+        self.next_stats_id.set(id.wrapping_add(1));
         let pending_stats = self.pending_stats.clone();
         let promise = js_sys::Promise::new(&mut |resolve, _reject| {
-            *pending_stats.borrow_mut() = Some(resolve);
+            pending_stats.borrow_mut().insert(id, resolve);
         });
-        self.send(&ClientMessage::StatsRequest { id: 0 });
+        self.send(&ClientMessage::StatsRequest { id });
         let value = JsFuture::from(promise).await.unwrap_or(JsValue::NULL);
         serde_wasm_bindgen::from_value(value).unwrap_or(Stats {
             frames: 0.0,

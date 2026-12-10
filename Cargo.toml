@@ -1,6 +1,6 @@
 [workspace]
 members = ["protocol", "renderer", "worker"]
-resolver = "2"
+resolver = "3"
 
 [package]
 name = "webgpu-worker-leptos"

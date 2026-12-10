@@ -56,10 +56,10 @@ format:
 [windows]
 clean:
     cargo clean
-    Remove-Item -Recurse -Force dist, node_modules, public/styles.css, runtime/engine.js, runtime/engine_bg.wasm, runtime/engine.d.ts -ErrorAction SilentlyContinue
+    Remove-Item -Recurse -Force dist, node_modules, public/styles.css, runtime/engine.js, runtime/engine_bg.wasm, runtime/engine.d.ts, runtime/engine_bg.wasm.d.ts -ErrorAction SilentlyContinue
 
 # Removes build artifacts (Unix)
 [unix]
 clean:
     cargo clean
-    rm -rf dist node_modules public/styles.css runtime/engine.js runtime/engine_bg.wasm runtime/engine.d.ts
+    rm -rf dist node_modules public/styles.css runtime/engine.js runtime/engine_bg.wasm runtime/engine.d.ts runtime/engine_bg.wasm.d.ts

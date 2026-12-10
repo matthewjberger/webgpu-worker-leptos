@@ -293,8 +293,8 @@ struct Scene {
     uniform: UniformBinding,
     pipeline: wgpu::RenderPipeline,
     spin: f32,
-    view_proj: nalgebra_glm::Mat4,
-    model: nalgebra_glm::Mat4,
+    view_projection: glam::Mat4,
+    model: glam::Mat4,
     hit_point: [f32; 4],
 }
 
@@ -323,8 +323,8 @@ impl Scene {
             uniform,
             pipeline,
             spin: 0.0,
-            view_proj: nalgebra_glm::Mat4::identity(),
-            model: nalgebra_glm::Mat4::identity(),
+            view_projection: glam::Mat4::IDENTITY,
+            model: glam::Mat4::IDENTITY,
             hit_point: [0.0, 0.0, 0.0, 0.0],
         }
     }
@@ -339,24 +339,25 @@ impl Scene {
     ) {
         self.spin += controls.speed * delta_time;
 
-        let projection =
-            nalgebra_glm::perspective_lh_zo(aspect_ratio, 60_f32.to_radians(), 0.1, 100.0);
-        let view = nalgebra_glm::look_at_lh(
-            &camera.eye(),
-            &nalgebra_glm::vec3(0.0, 0.0, 0.0),
-            &nalgebra_glm::vec3(0.0, 1.0, 0.0),
+        let projection = glam::camera::lh::proj::directx::perspective(
+            60_f32.to_radians(),
+            aspect_ratio,
+            0.1,
+            100.0,
         );
-        let model = nalgebra_glm::rotation(self.spin, &nalgebra_glm::vec3(0.0, 1.0, 0.0))
-            * nalgebra_glm::rotation(self.spin * 0.4, &nalgebra_glm::vec3(1.0, 0.0, 0.0));
+        let view =
+            glam::camera::lh::view::look_at_mat4(camera.eye(), glam::Vec3::ZERO, glam::Vec3::Y);
+        let model =
+            glam::Mat4::from_rotation_y(self.spin) * glam::Mat4::from_rotation_x(self.spin * 0.4);
 
-        let view_proj = projection * view;
-        self.view_proj = view_proj;
+        let view_projection = projection * view;
+        self.view_projection = view_projection;
         self.model = model;
 
         self.uniform.update_buffer(
             queue,
             UniformBuffer {
-                mvp: view_proj * model,
+                model_view_projection: view_projection * model,
                 model,
                 tint: controls.tint,
                 hit_point: self.hit_point,
@@ -364,21 +365,16 @@ impl Scene {
         );
     }
 
-    fn pick(&mut self, ndc_x: f32, ndc_y: f32) -> Option<PickResult> {
-        let inverse_view_proj = nalgebra_glm::inverse(&self.view_proj);
-        let near = inverse_view_proj * nalgebra_glm::vec4(ndc_x, ndc_y, 0.0, 1.0);
-        let far = inverse_view_proj * nalgebra_glm::vec4(ndc_x, ndc_y, 1.0, 1.0);
-        let near = nalgebra_glm::vec3(near.x / near.w, near.y / near.w, near.z / near.w);
-        let far = nalgebra_glm::vec3(far.x / far.w, far.y / far.w, far.z / far.w);
+    fn pick(&mut self, normalized_x: f32, normalized_y: f32) -> Option<PickResult> {
+        let inverse_view_projection = self.view_projection.inverse();
+        let near =
+            inverse_view_projection.project_point3(glam::vec3(normalized_x, normalized_y, 0.0));
+        let far =
+            inverse_view_projection.project_point3(glam::vec3(normalized_x, normalized_y, 1.0));
 
-        let inverse_model = nalgebra_glm::inverse(&self.model);
-        let origin = inverse_model * nalgebra_glm::vec4(near.x, near.y, near.z, 1.0);
-        let origin = nalgebra_glm::vec3(origin.x, origin.y, origin.z);
-        let direction = far - near;
-        let direction =
-            inverse_model * nalgebra_glm::vec4(direction.x, direction.y, direction.z, 0.0);
-        let direction =
-            nalgebra_glm::normalize(&nalgebra_glm::vec3(direction.x, direction.y, direction.z));
+        let inverse_model = self.model.inverse();
+        let origin = inverse_model.transform_point3(near);
+        let direction = inverse_model.transform_vector3(far - near).normalize();
 
         let (point, face) = ray_cube_hit(origin, direction, 0.8)?;
         self.hit_point = [point.x, point.y, point.z, 1.0];
@@ -482,8 +478,8 @@ impl Vertex {
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct UniformBuffer {
-    mvp: nalgebra_glm::Mat4,
-    model: nalgebra_glm::Mat4,
+    model_view_projection: glam::Mat4,
+    model: glam::Mat4,
     tint: [f32; 4],
     hit_point: [f32; 4],
 }
@@ -491,8 +487,8 @@ struct UniformBuffer {
 impl Default for UniformBuffer {
     fn default() -> Self {
         Self {
-            mvp: nalgebra_glm::Mat4::identity(),
-            model: nalgebra_glm::Mat4::identity(),
+            model_view_projection: glam::Mat4::IDENTITY,
+            model: glam::Mat4::IDENTITY,
             tint: [0.3, 0.5, 0.9, 1.0],
             hit_point: [0.0, 0.0, 0.0, 0.0],
         }
@@ -569,8 +565,8 @@ impl Default for OrbitCamera {
 }
 
 impl OrbitCamera {
-    fn eye(&self) -> nalgebra_glm::Vec3 {
-        nalgebra_glm::vec3(
+    fn eye(&self) -> glam::Vec3 {
+        glam::vec3(
             self.distance * self.pitch.cos() * self.yaw.sin(),
             self.distance * self.pitch.sin(),
             self.distance * self.pitch.cos() * self.yaw.cos(),
@@ -601,48 +597,52 @@ struct FrameStats {
 }
 
 fn ray_cube_hit(
-    origin: nalgebra_glm::Vec3,
-    direction: nalgebra_glm::Vec3,
+    origin: glam::Vec3,
+    direction: glam::Vec3,
     half: f32,
-) -> Option<(nalgebra_glm::Vec3, &'static str)> {
-    let mut t_min = f32::NEG_INFINITY;
-    let mut t_max = f32::INFINITY;
+) -> Option<(glam::Vec3, &'static str)> {
+    let mut entry_distance = f32::NEG_INFINITY;
+    let mut exit_distance = f32::INFINITY;
     let mut axis = 0;
     let mut sign = -1.0;
     for index in 0..3 {
-        let o = origin[index];
-        let d = direction[index];
-        if d.abs() < 1e-6 {
-            if o < -half || o > half {
+        let origin_component = origin[index];
+        let direction_component = direction[index];
+        if direction_component.abs() < 1e-6 {
+            if origin_component < -half || origin_component > half {
                 return None;
             }
             continue;
         }
-        let inverse = 1.0 / d;
-        let mut t1 = (-half - o) * inverse;
-        let mut t2 = (half - o) * inverse;
+        let inverse_direction = 1.0 / direction_component;
+        let mut slab_entry = (-half - origin_component) * inverse_direction;
+        let mut slab_exit = (half - origin_component) * inverse_direction;
         let mut entry_sign = -1.0;
-        if t1 > t2 {
-            std::mem::swap(&mut t1, &mut t2);
+        if slab_entry > slab_exit {
+            std::mem::swap(&mut slab_entry, &mut slab_exit);
             entry_sign = 1.0;
         }
-        if t1 > t_min {
-            t_min = t1;
+        if slab_entry > entry_distance {
+            entry_distance = slab_entry;
             axis = index;
             sign = entry_sign;
         }
-        if t2 < t_max {
-            t_max = t2;
+        if slab_exit < exit_distance {
+            exit_distance = slab_exit;
         }
-        if t_min > t_max {
+        if entry_distance > exit_distance {
             return None;
         }
     }
-    if t_max < 0.0 {
+    if exit_distance < 0.0 {
         return None;
     }
-    let t = if t_min >= 0.0 { t_min } else { t_max };
-    let point = origin + direction * t;
+    let hit_distance = if entry_distance >= 0.0 {
+        entry_distance
+    } else {
+        exit_distance
+    };
+    let point = origin + direction * hit_distance;
     let face = match (axis, sign > 0.0) {
         (0, true) => "+X",
         (0, false) => "-X",
@@ -730,7 +730,7 @@ fn build_cube(half: f32) -> (Vec<Vertex>, Vec<u32>) {
 
 const SHADER_SOURCE: &str = "
 struct Uniform {
-    mvp: mat4x4<f32>,
+    model_view_projection: mat4x4<f32>,
     model: mat4x4<f32>,
     tint: vec4<f32>,
     hit_point: vec4<f32>,
@@ -753,7 +753,7 @@ struct VertexOutput {
 @vertex
 fn vertex_main(input: VertexInput) -> VertexOutput {
     var output: VertexOutput;
-    output.clip_position = ubo.mvp * input.position;
+    output.clip_position = ubo.model_view_projection * input.position;
     output.world_normal = (ubo.model * vec4<f32>(input.normal.xyz, 0.0)).xyz;
     output.local_position = input.position.xyz;
     return output;
