@@ -1,10 +1,9 @@
 [tools]
 node = "26"
-# ubi backend (not github): mise's github backend strips the leading "v" from
-# binaryen's "version_134.a" tag, which breaks wasm-opt resolution.
-"ubi:rustwasm/wasm-bindgen" = { version = "0.2.130", extract_all = "true" }
-"ubi:WebAssembly/binaryen" = { version = "version_134.a", extract_all = "true", bin_path = "bin" }
-"ubi:trunk-rs/trunk" = "0.22.2"
+"github:rustwasm/wasm-bindgen" = "0.2.130"
+# Binaryen tags its releases as "version_134.a", so name that prefix.
+"github:WebAssembly/binaryen" = { version = "134.a", version_prefix = "version_", strip_components = 1, bin_path = "bin" }
+"github:trunk-rs/trunk" = "0.22.2"
 # rust goes last: its bin path is ~/.cargo/bin, and mise orders PATH by this
 # list. An older cargo-installed wasm-bindgen, wasm-opt or trunk there must not
 # shadow the pinned ones above.
